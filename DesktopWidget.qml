@@ -1,17 +1,26 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Shapes
 import QtQuick.Effects
 import QtCore
 import Quickshell
 import Quickshell.Services.UPower
+import Caelestia.Config
+import qs.components
+import "."
 
 // Desktop widget: battery level of connected game controllers, one ring per
-// controller with an icon in the middle.
+// controller with an icon in the middle. With the "Also list mice, keyboards
+// and headsets" setting on, every other battery-powered peripheral gets a ring
+// too, with the glyph for its kind.
 //
 // - Drag the card to move it; the position is remembered.
 //   Double-click the card to put it back to its default corner.
 // - Replace the SVG files in the "icons" folder with your own artwork
-//   (same file names), or point the rules below at other files.
+//   (same file names), or point the rules below at other files. Kinds
+//   without artwork use a Material Symbols glyph; add an SVG to kindIcons to
+//   replace one.
 // - Devices come from UPower, so a controller only shows up while the kernel
 //   exposes a battery for it (the Steam controller disappears while the Steam
 //   client is running, because Steam takes the device over).
@@ -19,14 +28,12 @@ Item {
     id: root
 
     // Filled in by Background.qml for the properties declared here.
-    property var screen
-    property var modelData
-    property var background
+    property ShellScreen screen: null
 
     // The desktop layer only passes input to this region when the Plasma
     // wallpaper is shown instead of Caelestia's.
     property var inputRegion: Region {
-        item: card.visible ? card : null
+        item: root.visible ? card : null
     }
 
     // ---- Tweak these ----------------------------------------------------
@@ -39,76 +46,47 @@ Item {
     readonly property int padding: 10             // same space on all four sides of the card
     readonly property int ringSize: 76
     readonly property int ringThickness: 7
+    readonly property int labelWidth: ringSize + 20 // wide enough for the text under a ring
     readonly property int itemSpacing: 20         // gap between controllers
     readonly property bool showLabels: true       // controller name under the percentage
     readonly property bool tintIcons: true        // recolour icons to the theme; turn off for coloured SVGs
     readonly property real lowThreshold: 0.2      // fraction at or below which the ring turns red
     readonly property bool onlyFirstScreen: true  // show on one monitor only
-    readonly property bool showAllPeripherals: false // also list mice, keyboards, headsets...
 
     // First matching rule wins. "match" is tested against the device's sysfs
-    // name and model; "icon" is relative to this folder.
+    // name and model; "icon" is relative to this folder. A match also makes the
+    // device a controller, on top of UPower's own type and the names that
+    // Devices.qml recognises.
     readonly property var iconRules: [
         { match: /steam/i, name: "Steam Controller", icon: "icons/steam-controller.svg" },
-        { match: /ps-controller|dualsense|dualshock/i, name: "PS5 Controller", icon: "icons/ps5-controller.svg" }
+        { match: /ps-controller|dualsense|dualshock/i, name: "PS5 Controller", icon: "icons/ps5-controller.svg" },
+        { match: /controller|gamepad|joystick|xbox/i, name: "Controller", icon: "icons/controller.svg" }
     ]
-    readonly property string fallbackIcon: "icons/controller.svg"
+    // Artwork per kind, for devices no rule names. A kind left out here
+    // (headset, mouse, keyboard, touchpad, phone, watch, other) is drawn with
+    // its Material Symbols glyph, e.g. add  mouse: "icons/mouse.svg"
+    readonly property var kindIcons: ({
+            controller: "icons/controller.svg"
+        })
     // ---------------------------------------------------------------------
 
-    // Use the shell's colour palette when it can be imported from here;
-    // otherwise fall back to fixed colours below.
-    readonly property var theme: {
-        try {
-            return Qt.createQmlObject(`
-                import QtQuick
-                import qs.services
-                QtObject {
-                    readonly property color surface: Colours.palette.m3surfaceContainer
-                    readonly property color track: Colours.palette.m3surfaceContainerHighest
-                    readonly property color text: Colours.palette.m3onSurface
-                    readonly property color subtle: Colours.palette.m3onSurfaceVariant
-                    readonly property color accent: Colours.palette.m3primary
-                    readonly property color secondary: Colours.palette.m3secondary
-                    readonly property color warn: Colours.palette.m3error
-                }
-            `, root, "controllerBatteryTheme");
-        } catch (e) {
-            return null;
-        }
+    Theme {
+        id: theme
     }
 
-    readonly property color surfaceColor: theme ? theme.surface : "#1e2327"
-    readonly property color trackColor: theme ? theme.track : "#38414a"
-    readonly property color textColor: theme ? theme.text : "#e6e6e6"
-    readonly property color subtleColor: theme ? theme.subtle : "#a0a8b0"
-    readonly property color accentColor: theme ? theme.accent : "#8ab4f8"
-    readonly property color secondaryColor: theme ? theme.secondary : "#5d8bf4"
-    readonly property color warnColor: theme ? theme.warn : "#f28b82"
+    Devices {
+        id: devices
 
-    function isController(d: var): bool {
-        if (d.isLaptopBattery || d.type === UPowerDeviceType.LinePower || !d.isPresent)
-            return false;
-        if (showAllPeripherals)
-            return true;
-        if (d.type === UPowerDeviceType.GamingInput)
-            return true;
-        return /controller|dualsense|dualshock|gamepad|joystick|steam/i.test((d.model ?? "") + " " + (d.nativePath ?? ""));
+        iconRules: root.iconRules
     }
 
-    function ruleFor(d: var): var {
-        const id = (d.nativePath ?? "") + " " + (d.model ?? "");
-        return iconRules.find(r => r.match.test(id)) ?? null;
+    // Empty when the device has no artwork: it is then drawn as a glyph.
+    function iconFor(d: var): string {
+        const file = devices.ruleFor(d)?.icon ?? root.kindIcons[devices.kindFor(d)] ?? "";
+        return file !== "" ? Qt.resolvedUrl(file).toString() : "";
     }
 
-    function labelFor(d: var): string {
-        return ruleFor(d)?.name ?? (d.model || "Controller");
-    }
-
-    function iconFor(d: var): url {
-        return Qt.resolvedUrl(ruleFor(d)?.icon ?? fallbackIcon);
-    }
-
-    readonly property var controllers: UPower.devices.values.filter(d => isController(d))
+    readonly property var controllers: devices.listed(UPower.devices.values, store.showAllPeripherals)
 
     readonly property bool onThisScreen: {
         if (!onlyFirstScreen || !screen)
@@ -121,44 +99,39 @@ Item {
     Settings {
         id: store
 
-        // -1 means "never moved": use the default corner.
-        property real cardX: -1
-        property real cardY: -1
+        // -1,-1 means "never moved": use the default corner.
+        property point cardPos: Qt.point(-1, -1)
+        // Set from the plugin's settings in the shell; the shell rebuilds the
+        // widget when it changes, so it is read fresh.
+        property bool showAllPeripherals: false
 
         category: "Plugin_controller-battery"
 
-        onCardXChanged: root.place()
-        onCardYChanged: root.place()
+        onCardPosChanged: root.place()
     }
 
+    readonly property real maxX: Math.max(0, root.width - card.width)
+    readonly property real maxY: Math.max(0, root.height - card.height)
+
     function clampX(v: real): real {
-        return Math.max(0, Math.min(root.width - card.width, v));
+        return Math.max(0, Math.min(root.maxX, v));
     }
 
     function clampY(v: real): real {
-        return Math.max(0, Math.min(root.height - card.height, v));
+        return Math.max(0, Math.min(root.maxY, v));
     }
 
-    // True while a finished drag is being written to the settings. Saving x
-    // fires its change handler before y has been saved; without this guard
-    // that handler would snap the card back to the default height.
-    property bool saving: false
-
     function place(): void {
-        if (dragHandler.active || saving)
+        if (dragHandler.active)
             return;
-        const dx = alignRight ? root.width - card.width - edgeMargin : edgeMargin;
-        const dy = alignBottom ? root.height - card.height - verticalMargin : verticalMargin;
-        card.x = clampX(store.cardX >= 0 ? store.cardX : dx);
-        card.y = clampY(store.cardY >= 0 ? store.cardY : dy);
+        const dx = alignRight ? root.maxX - edgeMargin : edgeMargin;
+        const dy = alignBottom ? root.maxY - verticalMargin : verticalMargin;
+        card.x = clampX(store.cardPos.x >= 0 ? store.cardPos.x : dx);
+        card.y = clampY(store.cardPos.y >= 0 ? store.cardPos.y : dy);
     }
 
     function resetPosition(): void {
-        saving = true;
-        store.cardX = -1;
-        store.cardY = -1;
-        saving = false;
-        place();
+        store.cardPos = Qt.point(-1, -1);
     }
 
     onWidthChanged: place()
@@ -173,7 +146,7 @@ Item {
         width: row.implicitWidth + root.padding * 2
         height: row.implicitHeight + root.padding * 2
         radius: 22
-        color: Qt.alpha(root.surfaceColor, 0.92)
+        color: Qt.alpha(theme.surface, 0.92)
 
         onWidthChanged: root.place()
         onHeightChanged: root.place()
@@ -187,18 +160,14 @@ Item {
 
             target: card
             xAxis.minimum: 0
-            xAxis.maximum: Math.max(0, root.width - card.width)
+            xAxis.maximum: root.maxX
             yAxis.minimum: 0
-            yAxis.maximum: Math.max(0, root.height - card.height)
+            yAxis.maximum: root.maxY
             cursorShape: Qt.ClosedHandCursor
 
             onActiveChanged: {
-                if (!active) {
-                    root.saving = true;
-                    store.cardX = card.x;
-                    store.cardY = card.y;
-                    root.saving = false;
-                }
+                if (!active)
+                    store.cardPos = Qt.point(card.x, card.y);
             }
         }
 
@@ -224,14 +193,21 @@ Item {
 
                     required property var modelData
 
-                    readonly property int cellWidth: root.ringSize + 20
                     readonly property real level: modelData.percentage
                     readonly property bool charging: modelData.state === UPowerDeviceState.Charging
                         || modelData.state === UPowerDeviceState.PendingCharge
                     // Finished charging (e.g. a controller resting on its dock).
                     readonly property bool full: modelData.state === UPowerDeviceState.FullyCharged
-                    readonly property bool low: level <= root.lowThreshold && !charging
-                    readonly property color ringColor: low ? root.warnColor : root.accentColor
+                    // A docked controller is not charging but is still plugged in.
+                    readonly property bool pluggedIn: charging || full
+                    readonly property bool low: level <= root.lowThreshold && !pluggedIn
+                    readonly property color ringColor: low ? theme.warn : theme.accent
+
+                    // Resolved once per entry rather than inside each binding below.
+                    readonly property string label: devices.labelFor(modelData)
+                    readonly property string icon: root.iconFor(modelData)
+                    readonly property string glyph: devices.glyphFor(modelData)
+                    readonly property color iconColor: low ? theme.warn : theme.secondary
 
                     // Eased copy of the level so the ring glides between readings.
                     property real shownLevel: level
@@ -246,7 +222,7 @@ Item {
                     }
 
                     Item {
-                        width: entry.cellWidth
+                        width: root.labelWidth
                         height: root.ringSize
 
                         Shape {
@@ -258,7 +234,7 @@ Item {
                             preferredRendererType: Shape.CurveRenderer
 
                             ShapePath {
-                                strokeColor: root.trackColor
+                                strokeColor: theme.track
                                 strokeWidth: root.ringThickness
                                 fillColor: "transparent"
 
@@ -290,10 +266,11 @@ Item {
                         }
 
                         Image {
+                            visible: entry.icon !== ""
                             anchors.centerIn: ring
                             width: root.ringSize * 0.6
                             height: width
-                            source: root.iconFor(entry.modelData)
+                            source: entry.icon
                             sourceSize: Qt.size(width * 2, height * 2)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
@@ -302,16 +279,29 @@ Item {
                             layer.enabled: root.tintIcons
                             layer.effect: MultiEffect {
                                 colorization: 1.0
-                                colorizationColor: entry.low ? root.warnColor : root.secondaryColor
+                                colorizationColor: entry.iconColor
                             }
+                        }
+
+                        // Devices without artwork: the glyph for their kind,
+                        // sized to the same box as the SVG icons. A glyph is a
+                        // font, so it is sized in points (96 dpi: 1 px = 0.75 pt).
+                        MaterialIcon {
+                            visible: entry.icon === ""
+                            anchors.centerIn: ring
+                            text: entry.glyph
+                            color: entry.iconColor
+                            fill: 1
+                            fontStyle: Tokens.font.icon.small
+                            fontScale: (root.ringSize * 0.5 * 0.75) / Tokens.font.icon.small.pointSize
                         }
                     }
 
                     Text {
-                        width: entry.cellWidth
+                        width: root.labelWidth
                         horizontalAlignment: Text.AlignHCenter
-                        text: Math.round(entry.level * 100) + "%" + ((entry.charging || entry.full) ? " 🗲" : "")
-                        color: entry.low ? root.warnColor : root.secondaryColor
+                        text: Math.round(entry.level * 100) + "%" + (entry.pluggedIn ? " 🗲" : "")
+                        color: entry.iconColor
                         font.pixelSize: 15
                         font.bold: true
                         lineHeight: 20
@@ -321,11 +311,11 @@ Item {
 
                     Text {
                         visible: root.showLabels
-                        width: entry.cellWidth
+                        width: root.labelWidth
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
-                        text: root.labelFor(entry.modelData)
-                        color: root.subtleColor
+                        text: entry.label
+                        color: theme.subtle
                         font.pixelSize: 12
                     }
                 }
