@@ -51,6 +51,14 @@ Item {
     readonly property bool showLabels: true       // controller name under the percentage
     readonly property bool tintIcons: true        // recolour icons to the theme; turn off for coloured SVGs
     readonly property real lowThreshold: 0.2      // fraction at or below which the ring turns red
+    // With the "Colour by battery level" setting on, the ring, icon and
+    // percentage read as a traffic light instead of the theme accent:
+    // green above warnLevel or while plugged in, amber down to criticalLevel,
+    // red below. Same bands as the controller-battery-bar plugin.
+    readonly property real warnLevel: 0.3
+    readonly property real criticalLevel: 0.1
+    readonly property color okColour: "#22c55e"
+    readonly property color warnColour: "#f59e0b"
     readonly property bool onlyFirstScreen: true  // show on one monitor only
 
     // First matching rule wins. "match" is tested against the device's sysfs
@@ -104,6 +112,7 @@ Item {
         // Set from the plugin's settings in the shell; the shell rebuilds the
         // widget when it changes, so it is read fresh.
         property bool showAllPeripherals: false
+        property bool levelColours: false
 
         category: "Plugin_controller-battery"
 
@@ -201,13 +210,17 @@ Item {
                     // A docked controller is not charging but is still plugged in.
                     readonly property bool pluggedIn: charging || full
                     readonly property bool low: level <= root.lowThreshold && !pluggedIn
-                    readonly property color ringColor: low ? theme.warn : theme.accent
+                    // Traffic light when the setting is on; otherwise the theme
+                    // accent, turning red at lowThreshold.
+                    readonly property color levelColour: pluggedIn || level > root.warnLevel ? root.okColour
+                        : level > root.criticalLevel ? root.warnColour : theme.warn
+                    readonly property color ringColor: store.levelColours ? levelColour : low ? theme.warn : theme.accent
 
                     // Resolved once per entry rather than inside each binding below.
                     readonly property string label: devices.labelFor(modelData)
                     readonly property string icon: root.iconFor(modelData)
                     readonly property string glyph: devices.glyphFor(modelData)
-                    readonly property color iconColor: low ? theme.warn : theme.secondary
+                    readonly property color iconColor: store.levelColours ? levelColour : low ? theme.warn : theme.secondary
 
                     // Eased copy of the level so the ring glides between readings.
                     property real shownLevel: level
