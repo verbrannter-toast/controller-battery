@@ -220,6 +220,7 @@ Item {
                     readonly property string label: devices.labelFor(modelData)
                     readonly property string icon: root.iconFor(modelData)
                     readonly property string glyph: devices.glyphFor(modelData)
+                    readonly property color iconColor: low ? theme.warn : theme.secondary
 
                     // Eased copy of the level so the ring glides between readings.
                     property real shownLevel: level
