@@ -31,6 +31,12 @@
       "label": "Also list mice, keyboards and headsets",
       "type": "toggle",
       "default": false
+    },
+    {
+      "id": "levelColours",
+      "label": "Colour by battery level (green / amber / red)",
+      "type": "toggle",
+      "default": false
     }
   ],
   "backgroundWidgets": [
