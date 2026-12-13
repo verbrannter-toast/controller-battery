@@ -129,9 +129,15 @@ QtObject {
         return d.state === UPowerDeviceState.Charging || d.state === UPowerDeviceState.PendingCharge;
     }
 
-    // A docked device is not charging but is still plugged in.
+    // "fully-charged" means "on its dock" only for devices that charge there. A
+    // keyboard or mouse on disposable cells reports it while running on fresh
+    // batteries.
+    readonly property var dockingKinds: ["controller", "headset", "phone", "watch"]
+
     function pluggedInFor(d: var): bool {
-        return root.chargingFor(d) || d.state === UPowerDeviceState.FullyCharged;
+        if (root.chargingFor(d))
+            return true;
+        return d.state === UPowerDeviceState.FullyCharged && root.dockingKinds.includes(root.kindFor(d));
     }
 
     // The devices to draw. Controllers are what the widget is for; the rest are
